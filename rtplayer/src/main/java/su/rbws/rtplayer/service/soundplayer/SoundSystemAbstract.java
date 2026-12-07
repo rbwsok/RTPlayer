@@ -18,6 +18,7 @@ public abstract class SoundSystemAbstract {
     public abstract void play(String filename);
     // остановка воспроизведения
     public abstract void stop();
+    public abstract void release();
     // пауза
     public abstract void pause();
     // воспроизведенияч после паузы

@@ -131,4 +131,13 @@
         <item>4</item>
         <item>5</item>
     </string-array>
+    <string name="audio_focus_unavailable">Звук занят другим приложением</string>
+    <string name="playback_error">Не удалось воспроизвести. Проверьте файл, накопитель или подключение к сети.</string>
+    <string name="playback_play">Воспроизвести</string>
+    <string name="playback_pause">Пауза</string>
+    <string name="playback_next">Следующий трек</string>
+    <string name="playback_previous">Предыдущий трек</string>
+    <string name="radio_load_error">Не удалось загрузить радио. Нажмите на раздел ещё раз для повтора.</string>
+    <string name="ftp_credentials">FTP · пользователь rtplayer · пароль %1$s</string>
+    <string name="ftp_folder_error">Папка для FTP недоступна для записи</string>
 </resources>

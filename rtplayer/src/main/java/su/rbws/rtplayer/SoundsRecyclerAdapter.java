@@ -10,11 +10,15 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.appcompat.content.res.AppCompatResources;
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.recyclerview.widget.DiffUtil;
 
 import java.util.List;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Objects;
 
 // адаптер для рекуклера на главной активити
-public class SoundsRecyclerAdapter extends RecyclerView.Adapter<SoundsRecyclerAdapter.ViewHolder> implements IItemChange
+public class SoundsRecyclerAdapter extends RecyclerView.Adapter<SoundsRecyclerAdapter.ViewHolder>
 {
     private List<SoundItem> items;
     public RecyclerView recyclerView;
@@ -26,10 +30,9 @@ public class SoundsRecyclerAdapter extends RecyclerView.Adapter<SoundsRecyclerAd
     SoundsRecyclerAdapter(View.OnClickListener onClickListener, MainActivity activity)
     {
         this.onClickListener = onClickListener;
-        this.items = null;
+        this.items = Collections.emptyList();
         this.activity = activity;
 
-        RTApplication.getSoundSourceManager().metadataExtractor.objectChange = this;
     }
 
     @Override
@@ -74,7 +77,8 @@ public class SoundsRecyclerAdapter extends RecyclerView.Adapter<SoundsRecyclerAd
         switch (item.state) {
             case fiFile:
                 // запрос данных для отображения
-                RTApplication.getSoundSourceManager().metadataExtractor.getMetadata(item, position);
+                if (!item.metadataAcquired)
+                    RTApplication.getSoundSourceManager().metadataExtractor.request(item);
 
                 holder.crossImage.setImageDrawable(AppCompatResources.getDrawable(RTApplication.getContext(), R.drawable.ic_cross));
                 holder.crossImage.setVisibility(View.VISIBLE);
@@ -241,7 +245,9 @@ public class SoundsRecyclerAdapter extends RecyclerView.Adapter<SoundsRecyclerAd
         SoundItem item;
         for (int i = 0; i < items.size(); ++i) {
             item = items.get(i);
-            if (item.getFullName().equals(activity.serviceLink.getCurrentPlayedSound())) {
+            String key = item.state == SoundItem.SourceItemType.fiFile
+                    ? item.getFullName() : item.location;
+            if (key != null && key.equals(activity.serviceLink.getCurrentPlayedSound())) {
                 result = i;
                 break;
             }
@@ -250,9 +256,52 @@ public class SoundsRecyclerAdapter extends RecyclerView.Adapter<SoundsRecyclerAd
         return result;
     }
 
-    public void update(List<SoundItem> items) {
-        this.items = items;
-        notifyDataSetChanged();
+    public void update(List<SoundItem> rows) {
+        List<SoundItem> previous = items;
+        List<SoundItem> next = new ArrayList<>(rows);
+        DiffUtil.DiffResult diff = DiffUtil.calculateDiff(new DiffUtil.Callback() {
+            @Override public int getOldListSize() { return previous.size(); }
+            @Override public int getNewListSize() { return next.size(); }
+
+            @Override
+            public boolean areItemsTheSame(int oldPosition, int newPosition) {
+                SoundItem oldItem = previous.get(oldPosition);
+                SoundItem newItem = next.get(newPosition);
+                return oldItem.state == newItem.state && Objects.equals(oldItem.name, newItem.name)
+                        && Objects.equals(oldItem.location, newItem.location);
+            }
+
+            @Override
+            public boolean areContentsTheSame(int oldPosition, int newPosition) {
+                return previous.get(oldPosition) == next.get(newPosition);
+            }
+        });
+        items = next;
+        diff.dispatchUpdatesTo(this);
+        updatePlayingRow();
+    }
+
+    private String playingTrack = "";
+
+    void updatePlayingRow() {
+        String oldTrack = playingTrack;
+        playingTrack = activity.serviceLink.getCurrentPlayedSound();
+        if (!oldTrack.equals(playingTrack)) {
+            notifyByTrack(oldTrack);
+            notifyByTrack(playingTrack);
+        }
+    }
+
+    void notifyByTrack(String track) {
+        if (track.isEmpty())
+            return;
+        for (int i = 0; i < items.size(); i++) {
+            SoundItem item = items.get(i);
+            String key = item.state == SoundItem.SourceItemType.fiFile
+                    ? item.getFullName() : item.location;
+            if (track.equals(key))
+                notifyItemChanged(i);
+        }
     }
 
     public class ViewHolder extends RecyclerView.ViewHolder
@@ -273,9 +322,10 @@ public class SoundsRecyclerAdapter extends RecyclerView.Adapter<SoundsRecyclerAd
                 //RecyclerView.ViewHolder viewHolder = activity.adapter.recyclerView.findContainingViewHolder(v);
                 SoundsRecyclerAdapter.ViewHolder viewHolder = (SoundsRecyclerAdapter.ViewHolder)activity.adapter.recyclerView.findContainingViewHolder(v);
                 if (viewHolder != null) {
-                    int itemPosition = viewHolder.getLayoutPosition();
-                    List<SoundItem> fileList = RTApplication.getSoundSourceManager().getViewableList();
-                    SoundItem item = fileList.get(itemPosition);
+                    int itemPosition = viewHolder.getBindingAdapterPosition();
+                    if (itemPosition == RecyclerView.NO_POSITION)
+                        return;
+                    SoundItem item = items.get(itemPosition);
 
                     switch (item.state) {
                         case fiFile: // delete file
@@ -304,13 +354,4 @@ public class SoundsRecyclerAdapter extends RecyclerView.Adapter<SoundsRecyclerAd
         }
     }
 
-    @Override
-    public void onItemChanged(int position) {
-        recyclerView.post(() -> {
-            notifyDataSetChanged();
-            //notifyItemChanged(position);
-        });
-
-    }
 }
-

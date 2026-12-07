@@ -1,18 +1,16 @@
 package su.rbws.rtplayer;
 
-import static android.content.Context.MODE_PRIVATE;
 
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.util.Log;
+import android.util.AtomicFile;
+import java.util.concurrent.TimeUnit;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.time.Duration;
-import java.time.Instant;
-import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -28,19 +26,33 @@ import de.sfuhrm.radiobrowser4j.Station;
 public class NetRadioBrowser {
 
     private static final String databaseName = "database.db";
-    private String databasePath;
     private SQLiteDatabase sqlitedb;
 
-    public NetRadioBrowser() {
-        File f = RTApplication.getContext().getDataDir();
-        databasePath = FileUtils.includePathDelimiter(f.getAbsolutePath()) + databaseName;
-        copyDataBase();
-        // база данных только читается
-        sqlitedb = RTApplication.getContext().openOrCreateDatabase(databasePath, MODE_PRIVATE, null);
+    private SQLiteDatabase countryNames() throws IOException {
+        if (sqlitedb != null)
+            return sqlitedb;
+        File file = new File(RTApplication.getContext().getFilesDir(), databaseName);
+        AtomicFile asset = new AtomicFile(file);
+        if (!file.isFile()) {
+            try (InputStream input = RTApplication.getContext().getAssets().open(databaseName)) {
+                FileOutputStream output = asset.startWrite();
+                try {
+                    byte[] buffer = new byte[8192];
+                    int count;
+                    while ((count = input.read(buffer)) != -1)
+                        output.write(buffer, 0, count);
+                    asset.finishWrite(output);
+                } catch (IOException error) {
+                    asset.failWrite(output);
+                    throw error;
+                }
+            }
+        }
+        sqlitedb = SQLiteDatabase.openDatabase(file.getPath(), null, SQLiteDatabase.OPEN_READONLY);
+        return sqlitedb;
     }
 
     private static final int TIMEOUT_DEFAULT = 5000;
-    private static final int LIMIT_DEFAULT = 512;
     private static final String AGENT = "mozilla";
 
     EndpointDiscovery endpointDiscovery;
@@ -55,8 +67,10 @@ public class NetRadioBrowser {
         try {
             if (endpointDiscovery == null)
                 endpointDiscovery = new EndpointDiscovery(AGENT);
-            if (endpoint == null)
+            if (endpoint == null || !endpoint.isPresent())
                 endpoint = endpointDiscovery.discover();
+            if (!endpoint.isPresent())
+                return false;
             if (builder == null) {
                 builder = ConnectionParams.builder();
                 builder.apiUrl(endpoint.get());
@@ -74,135 +88,61 @@ public class NetRadioBrowser {
         return result;
     }
 
-    // копируем базу данных из assets в более приличное место
-    private void copyDataBase() {
-        try {
-            InputStream myInput = RTApplication.getContext().getAssets().open(databaseName);
-
-            File f = new File(databasePath);
-            if (f.exists())
-                f.delete();
-
-            OutputStream outputStream = new FileOutputStream(f);
-
-            byte[] buffer = new byte[1024];
-            int length;
-            while ((length = myInput.read(buffer)) > 0) {
-                outputStream.write(buffer, 0, length);
-            }
-
-            outputStream.flush();
-            outputStream.close();
-            myInput.close();
-        } catch (Exception e) {
-        }
-    }
-
     public String getCountry(String code) {
-        String result = "";
-
-        String name = "", fullname = "";
-        int indexName, indexFullname;
-
-        Cursor query = sqlitedb.rawQuery("select * from [countries] where [alpha2] = ?", new String[] {code});
-        if (query.moveToFirst()) {
-            indexName = query.getColumnIndex("name");
-            indexFullname = query.getColumnIndex("full_name");
-
-            if (indexName >= 0)
-                name = query.getString(indexName);
-            if (indexFullname >= 0)
-                fullname = query.getString(indexFullname);
-
-            if (!name.isEmpty() && !fullname.isEmpty() && !name.equals(fullname))
-                result = name + " (" + fullname + ")";
-            else
-                result = name;
+        try (Cursor query = countryNames().rawQuery(
+                "SELECT name, full_name FROM countries WHERE alpha2 = ?", new String[]{code})) {
+            if (query.moveToFirst()) {
+                String name = query.getString(0);
+                String fullName = query.getString(1);
+                return fullName != null && !fullName.isEmpty() && !fullName.equals(name)
+                        ? name + " (" + fullName + ")" : name;
+            }
+        } catch (IOException | android.database.SQLException error) {
+            Log.w("RTPlayer", "Country names unavailable", error);
         }
-        return result;
+        return code;
     }
 
     public boolean getCountryList() {
-        boolean result = true;
-        if (countryCodes != null)
-            countryCodes.clear();
-
-        boolean needUpdateCache = false;
-        needUpdateCache = !RTApplication.getChacheDataBase().hasCountryCache();
-
-        // обноаление кеша стран не чаще одного раза в день
-        if (!needUpdateCache) {
-            String dateCountries = RTApplication.getChacheDataBase().getSystemParameter("dateCountries");
-            needUpdateCache = dateCountries.isEmpty();
-            if (!needUpdateCache) {
-                Date currentDate = new Date();
-                Date dbDate = new Date(Long.parseLong(dateCountries));
-
-                Instant instant1 = currentDate.toInstant();
-                Instant instant2 = dbDate.toInstant();
-                Duration duration = Duration.between(instant1, instant2);
-                long diffDays = duration.toDays();
-                needUpdateCache = diffDays > 0;
-            }
+        CacheDataBase cache = RTApplication.getChacheDataBase();
+        countryCodes = cache.getCountryCodes();
+        long age = Long.MAX_VALUE;
+        try {
+            age = System.currentTimeMillis() - Long.parseLong(cache.getSystemParameter("dateCountries"));
+        } catch (NumberFormatException ignored) {
+            // Missing or invalid timestamp requires a refresh.
         }
-
-        if (!needUpdateCache) {
-            countryCodes = RTApplication.getChacheDataBase().getCountryCodes();
-        } else {
-            Thread t = new Thread(() -> {
-                try {
-                    if (createRadioBrowser()) {
-                        countryCodes = radioBrowser.listCountryCodes();
-                    }
-                } catch (Exception e) {
-                    Log.i("rtplayer_tag", e.getMessage());
+        if (!countryCodes.isEmpty() && age >= 0 && age < TimeUnit.DAYS.toMillis(1))
+            return true;
+        try {
+            if (createRadioBrowser()) {
+                Map<String, Integer> fresh = radioBrowser.listCountryCodes();
+                if (fresh != null && !fresh.isEmpty()) {
+                    cache.createCountryCache(fresh);
+                    countryCodes = fresh;
                 }
-            });
-
-            t.start();
-
-            try {
-                t.join();
-            } catch (Exception e) {
-                Log.i("rtplayer_tag", e.getMessage());
             }
-
-            RTApplication.getChacheDataBase().createCountryCache(countryCodes);
+        } catch (Exception error) {
+            Log.w("RTPlayer", "Country refresh failed", error);
         }
-
-        if (countryCodes.isEmpty())
-            result = false;
-
-        return result;
+        return !countryCodes.isEmpty();
     }
 
     public boolean getStations(String country, int offset, int limit) {
-        boolean result = true;
-
-        Thread t = new Thread(() -> {
-            try {
-                if (createRadioBrowser()) {
-                    AdvancedSearch advancedSearch = AdvancedSearch.builder()
-                            .countryCode(country).hideBroken(true).build();
-                    stations = radioBrowser.listStationsWithAdvancedSearch(Paging.at(offset, limit), advancedSearch);
-                }
-           }
-            catch (Exception e) {
-                Log.i("rtplayer_tag", e.getMessage());
-            }
-        });
-
-        t.start();
-
+        stations = null;
         try {
-            t.join();
-        } catch (Exception e) {
-            Log.i("rtplayer_tag", e.getMessage());
+            if (!createRadioBrowser())
+                return false;
+            AdvancedSearch search = AdvancedSearch.builder()
+                    .countryCode(country).hideBroken(true).build();
+            stations = radioBrowser.listStationsWithAdvancedSearch(Paging.at(offset, limit), search);
+            return stations != null;
+        } catch (Exception error) {
+            Log.w("RTPlayer", "Station lookup failed", error);
+            radioBrowser = null;
+            builder = null;
+            endpoint = null;
+            return false;
         }
-
-        if (stations == null || stations.isEmpty())
-            result = false;
-
-        return result;
     }
 }

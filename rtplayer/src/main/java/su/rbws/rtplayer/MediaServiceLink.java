@@ -10,7 +10,6 @@ import android.support.v4.media.session.MediaControllerCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
 
 import su.rbws.rtplayer.service.RTMediaService;
-import su.rbws.rtplayer.service.soundplayer.SoundList;
 
 // класс, осуществляющий подключение к сервису. весь служебный код находится здесь
 // также - этот класс - прослойка для общения с сервисом.
@@ -34,15 +33,18 @@ public class MediaServiceLink {
     // вызывается в onStart
     public void bindService() {
         Intent intent = new Intent(context, RTMediaService.class);
-        context.bindService(intent, mediaServiceConnection, Context.BIND_AUTO_CREATE);
+        binding = context.bindService(intent, mediaServiceConnection, Context.BIND_AUTO_CREATE);
     }
 
-    // вызвается в onDestroy
+    private boolean binding;
+
+    // вызывается в onStop
     public void unbindService() {
-        if (mediaServiceBound) {
+        if (binding) {
             context.unbindService(mediaServiceConnection);
-            mediaServiceBound = false;
+            binding = false;
         }
+        mediaServiceConnection.onServiceDisconnected(null);
     }
 
     private RTMediaService.MediaServiceBinder binder;
@@ -62,6 +64,7 @@ public class MediaServiceLink {
         public void onServiceDisconnected(ComponentName name) {
             mediaServiceBound = false;
             binder = null;
+            mediaService = null;
             if (mediaController != null) {
                 mediaController.unregisterCallback(mediaControllerCallback);
                 mediaController = null;
@@ -79,6 +82,9 @@ public class MediaServiceLink {
                 mediaController.registerCallback(mediaControllerCallback);
 
                 callback.onServiceConnect();
+                PlaybackStateCompat state = mediaController.getPlaybackState();
+                if (state != null)
+                    callback.onPlaybackStateChanged(state);
             }
             catch (RemoteException e) {
                 mediaController = null;
@@ -102,14 +108,9 @@ public class MediaServiceLink {
     public String getCurrentPlayedSound() {
         String result = "";
         if (isMediaServiceReady())
-            result = SoundList.currentPlayedSound;
+            result = mediaService.getCurrentTrack();
 
         return result;
-    }
-
-    public void setCurrentPlayedSound(String filename) {
-        if (isMediaServiceReady())
-            SoundList.currentPlayedSound = filename;
     }
 
     public void setPosition(long position) {
@@ -147,16 +148,13 @@ public class MediaServiceLink {
 
     public void stop() {
         if (isMediaServiceReady()) {
-            if (mediaController != null)
-                mediaController.getTransportControls().stop();
+            mediaService.stopPlayback();
         }
     }
 
     public void play(String filename) {
         if (isMediaServiceReady()) {
-            setCurrentPlayedSound(filename);
-            if (mediaController != null)
-                mediaController.getTransportControls().play();
+            mediaService.playSelection(filename);
         }
     }
 
@@ -189,7 +187,7 @@ public class MediaServiceLink {
 
     public void resume() {
         if (isMediaServiceReady())
-            mediaService.soundPlayer_Resume();
+            play();
     }
 
     public void volume(long value) {

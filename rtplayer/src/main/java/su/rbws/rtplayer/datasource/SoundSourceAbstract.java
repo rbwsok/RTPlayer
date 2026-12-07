@@ -13,8 +13,7 @@ public abstract class SoundSourceAbstract {
     // parentItem = null для root уровня
     public abstract List<SoundItem> createViewableItems(SoundItem parentItem);
 
-    // считыванеи очередной части данных
-    public abstract List<SoundItem> appendViewableItems(SoundItem parentItem);
+    // считывание очередной части данных
 
     // удаление элемента
     public abstract void removeItem(SoundItem item);
@@ -26,4 +25,3 @@ public abstract class SoundSourceAbstract {
     public abstract SoundItem createDefaultItem(String name);
 
 }
-

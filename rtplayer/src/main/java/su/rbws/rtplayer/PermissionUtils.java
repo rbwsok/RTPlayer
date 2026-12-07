@@ -14,34 +14,16 @@ import androidx.core.app.ActivityCompat;
 public class PermissionUtils {
 
     public final static int request_MANAGE_EXTERNAL_STORAGE = 3;
-    public final static int request_WAKE_LOCK = 4;
-    public final static int request_INTERNET = 5;
 
     public static boolean hasPermissions(Context context) {
-        int permission;
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
             return Environment.isExternalStorageManager();
-        }
-        else {
-            permission = ActivityCompat.checkSelfPermission(context, android.Manifest.permission.READ_EXTERNAL_STORAGE);
-            if (permission != PackageManager.PERMISSION_GRANTED)
-                return false;
-
-            permission = ActivityCompat.checkSelfPermission(context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE);
-            if (permission != PackageManager.PERMISSION_GRANTED)
-                return false;
-        }
-
-        permission = ActivityCompat.checkSelfPermission(context, android.Manifest.permission.WAKE_LOCK);
-        if (permission != PackageManager.PERMISSION_GRANTED)
-            return false;
-
-        permission = ActivityCompat.checkSelfPermission(context, android.Manifest.permission.INTERNET);
-        if (permission != PackageManager.PERMISSION_GRANTED)
-            return false;
-
-        return true;
+        boolean canRead = ActivityCompat.checkSelfPermission(context,
+                android.Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        boolean canWrite = Build.VERSION.SDK_INT > Build.VERSION_CODES.P
+                || ActivityCompat.checkSelfPermission(context,
+                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        return canRead && canWrite;
     }
 
     public static void requestPermissions(Activity activity) {
@@ -58,12 +40,13 @@ public class PermissionUtils {
                 ActivityCompat.startActivityForResult(activity, intent, request_MANAGE_EXTERNAL_STORAGE, null);
             }
         } else {
-            ActivityCompat.requestPermissions(activity, new String[] {android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, request_MANAGE_EXTERNAL_STORAGE);
+            String[] permissions = Build.VERSION.SDK_INT <= Build.VERSION_CODES.P
+                    ? new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE}
+                    : new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE};
+            ActivityCompat.requestPermissions(activity, permissions, request_MANAGE_EXTERNAL_STORAGE);
         }
 
-        ActivityCompat.requestPermissions(activity, new String[] {android.Manifest.permission.WAKE_LOCK}, request_WAKE_LOCK);
-
-        ActivityCompat.requestPermissions(activity, new String[] {android.Manifest.permission.INTERNET}, request_INTERNET);
     }
 
 }

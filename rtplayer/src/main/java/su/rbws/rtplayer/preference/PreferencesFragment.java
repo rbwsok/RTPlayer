@@ -149,8 +149,10 @@ public class PreferencesFragment extends PreferenceFragmentCompat {
                 case ptMusicFolder:
                     valueString = item.value;
                     if (valueString.isEmpty() || valueString.equals("/") ||
-                        !FileUtils.directoryExists(valueString))
+                        !FileUtils.directoryExists(valueString)) {
+                        Toast.makeText(ParentActivity,"Путь недоступен или отсутствует", Toast.LENGTH_SHORT).show();
                         valueString = "";
+                    }
 
                     if (valueString.isEmpty()) {
                         File extp = Environment.getExternalStorageDirectory();
@@ -163,8 +165,12 @@ public class PreferencesFragment extends PreferenceFragmentCompat {
                     break;
                 case ptAdditionalMusicFolder:
                     valueString = item.value;
-                    if (!valueString.isEmpty() && !FileUtils.directoryExists(valueString))
-                        valueString = "";
+                    if (!valueString.isEmpty()) {
+                        if (!FileUtils.directoryExists(valueString)) {
+                            Toast.makeText(ParentActivity,"Путь недоступен или отсутствует", Toast.LENGTH_SHORT).show();
+                            valueString = "";
+                        }
+                    }
 
                     if (valueString.isEmpty())
                         valueString = RTApplication.getContext().getString(R.string.additional_folder_absent);

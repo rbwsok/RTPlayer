@@ -10,6 +10,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 
 public class FileUtils {
+    public static boolean isInsideDirectory(String directory, String path) {
+        return directory != null && !directory.isEmpty() && path != null
+                && path.startsWith(includePathDelimiter(directory));
+    }
+
     // добавление разделителя в конец пути
     public static String includePathDelimiter(@NonNull String path) {
         String result = "/";
@@ -151,7 +156,7 @@ public class FileUtils {
                 if (fileext.equalsIgnoreCase(".mp3") ||
                         fileext.equalsIgnoreCase(".ogg") ||
                         fileext.equalsIgnoreCase(".flac"))
-                    fileList.add(file.getAbsolutePath());
+                    fileList.add(file.getAbsolutePath().replace(File.separatorChar, '/'));
             }
         }
 
@@ -172,8 +177,8 @@ public class FileUtils {
         fileList.clear();
 
         for (File file : list) {
-            if (file.isDirectory()) {
-                fileList.add(file.getAbsolutePath());
+            if (file.isDirectory() && !java.nio.file.Files.isSymbolicLink(file.toPath())) {
+                fileList.add(file.getAbsolutePath().replace(File.separatorChar, '/'));
             }
         }
 

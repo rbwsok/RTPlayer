@@ -8,6 +8,10 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.content.res.AppCompatResources;
 import androidx.constraintlayout.widget.ConstraintLayout;
 
+import androidx.activity.EdgeToEdge;
+import androidx.activity.SystemBarStyle;
+import android.graphics.Color;
+
 public class Utils {
 
     // проверка на число
@@ -31,22 +35,25 @@ public class Utils {
     }
 
     public static void setImageBackground(@NonNull AppCompatActivity activity, ConstraintLayout mainLayout) {
-        activity.getWindow().setNavigationBarColor(activity.getColor(R.color.transparent));
+        /*activity.getWindow().setNavigationBarColor(activity.getColor(R.color.transparent));
         activity.getWindow().setStatusBarColor(activity.getColor(R.color.transparent));
 
         activity.getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                         | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        );*/
+
+        EdgeToEdge.enable(
+                activity,
+                SystemBarStyle.dark(Color.TRANSPARENT),
+                SystemBarStyle.dark(Color.TRANSPARENT)
         );
 
         int backgroundImage = RTApplication.getPreferencesData().getBackgroundImage();
         int backgroundImageResource = 0;
 
         switch (backgroundImage) {
-            case 0:
-                backgroundImageResource = R.drawable.background_classic_1_1920;
-                break;
             case 1:
                 backgroundImageResource = R.drawable.background_classic_2_1920;
                 break;
@@ -61,6 +68,10 @@ public class Utils {
                 break;
             case 5:
                 backgroundImageResource = R.drawable.background_stream_2_1920;
+                break;
+            case 0:
+            default:
+                backgroundImageResource = R.drawable.background_classic_1_1920;
                 break;
         }
         Drawable drawable = AppCompatResources.getDrawable(RTApplication.getContext(), backgroundImageResource);

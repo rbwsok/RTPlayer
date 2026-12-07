@@ -123,40 +123,35 @@ public class SoundSourceLocalFileSystem extends SoundSourceAbstract {
 
         String fileext;
         File f = new File(path);
-        if (f.isDirectory()) {
-            File[] list = f.listFiles();
-            if (list != null) {
-                for (File file : list) {
-                    if (file.isFile()) {
-                        fileext = FileUtils.extractFileExt(file.getName());
-                        if (!fileext.equalsIgnoreCase(".mp3") &&
-                                !fileext.equalsIgnoreCase(".ogg") &&
-                                !fileext.equalsIgnoreCase(".flac")) {
-                            continue;
-                        }
-                    }
-
-                    item = new SoundItem();
-                    item.name = file.getName();
-                    item.location = FileUtils.removeLastFolder(file.getAbsolutePath());
-                    if (file.isFile())
-                        item.state = SoundItem.SourceItemType.fiFile;
-                    if (file.isDirectory())
-                        item.state = SoundItem.SourceItemType.fiDirectory;
-
-                    result.add(item);
+        if (!f.isDirectory())
+            throw new IllegalStateException("Папка или накопитель недоступны");
+        File[] list = f.listFiles();
+        if (list == null)
+            throw new IllegalStateException("Нет доступа к папке");
+        for (File file : list) {
+            if (file.isFile()) {
+                fileext = FileUtils.extractFileExt(file.getName());
+                if (!fileext.equalsIgnoreCase(".mp3") &&
+                        !fileext.equalsIgnoreCase(".ogg") &&
+                        !fileext.equalsIgnoreCase(".flac")) {
+                    continue;
                 }
-            } // if (list != null) {
-        } // if (f.isDirectory()) {
+            }
+
+            item = new SoundItem();
+            item.name = file.getName();
+            item.location = FileUtils.removeLastFolder(file.getAbsolutePath());
+            if (file.isFile())
+                item.state = SoundItem.SourceItemType.fiFile;
+            if (file.isDirectory())
+                item.state = SoundItem.SourceItemType.fiDirectory;
+
+            result.add(item);
+        }
 
         result.sort(new SoundItem.RecyclerItemStateComparator());
 
         return result;
-    }
-
-    @Override
-    public List<SoundItem> appendViewableItems(SoundItem parentItem) {
-        return new ArrayList<>();
     }
 
     @Override
@@ -167,4 +162,3 @@ public class SoundSourceLocalFileSystem extends SoundSourceAbstract {
         }
     }
 }
-
