@@ -207,8 +207,17 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
         filter.addAction(SoundSystemAbstract.ACTION_SOUNDCOMPLETE); // Можно добавить больше действий
         filter.addAction(SoundSystemAbstract.ACTION_PLAYFILE);
 
+<<<<<<< HEAD
         ContextCompat.registerReceiver(this, broadcastReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
 
+=======
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+            registerReceiver(broadcastReceiver, filter, Context.RECEIVER_EXPORTED);
+        else
+            registerReceiver(broadcastReceiver, filter);
+        
+        firstResume = false;
+>>>>>>> 63ebc4c0e1aa9347358e1674b50f6e0d4302ee87
     }
 
     @Override
