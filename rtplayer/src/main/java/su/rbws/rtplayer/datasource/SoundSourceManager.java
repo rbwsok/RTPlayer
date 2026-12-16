@@ -11,8 +11,6 @@ import java.io.StringReader;
 import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 import su.rbws.rtplayer.MetadataExtractor;
 import su.rbws.rtplayer.RTApplication;
@@ -24,11 +22,7 @@ public class SoundSourceManager {
     private final List<SoundItem> viewableList;
 
     // источники данных
-    private final SoundSourceLocalFileSystem files = new SoundSourceLocalFileSystem();
-    private final SoundSourceInternetRadio radio = new SoundSourceInternetRadio();
-    private final List<SoundSourceAbstract> soundSources = java.util.Arrays.asList(files, radio);
-    public final ExecutorService fileRequests = Executors.newSingleThreadExecutor();
-    public final ExecutorService radioRequests = Executors.newSingleThreadExecutor();
+    private final List<SoundSourceAbstract> soundSources;
 
     public MetadataExtractor metadataExtractor;
 
@@ -39,7 +33,13 @@ public class SoundSourceManager {
 
         metadataExtractor = new MetadataExtractor();
 
+        // создание источников данных
+        soundSources = new ArrayList<>();
+        soundSources.add(new SoundSourceLocalFileSystem());
+        soundSources.add(new SoundSourceInternetRadio());
     }
+
+    private SoundItem parentItem;
 
     public List<SoundItem> getViewableList() {
         return viewableList;
@@ -52,6 +52,8 @@ public class SoundSourceManager {
             List<SoundItem> list = dataSource.createViewableItems(null);
             viewableList.addAll(list);
         }
+
+        parentItem = null;
 
         return viewableList;
     }
@@ -69,32 +71,37 @@ public class SoundSourceManager {
         return viewableList;
     }
 
-    public List<SoundItem> loadDirectory(SoundItem item) {
-        return files.createViewableItems(item);
-    }
+    public boolean createViewableList(SoundItem item) {
+        viewableList.clear();
 
-    public SoundItem directory(String path) {
-        SoundItem item = files.createDefaultItem(path);
-        item.state = SoundItem.SourceItemType.fiDirectory;
-        return item;
-    }
+        parentItem = item;
 
-    public List<SoundItem> loadRadio(SoundItem item, int offset) {
-        return item.state == SoundItem.SourceItemType.fiRadioCountry
-                ? radio.loadStations(item.location, offset) : radio.createViewableItems(item);
-    }
-
-    public void showItems(List<SoundItem> items, boolean append) {
-        if (!append)
-            viewableList.clear();
-        for (SoundItem item : items) {
-            if (item.state == SoundItem.SourceItemType.fiRadioStation) {
-                if (!radio.isCanProcess(item.location))
-                    continue;
-                item.checked = favoriteList.stream().anyMatch(favorite ->
-                        item.name.equals(favorite.name) && item.location.equals(favorite.location));
+        if (item.state == SoundItem.SourceItemType.fiRadioFavorites) {
+            createViewableFavoritesRadioStationsList();
+        } else {
+            for (SoundSourceAbstract dataSource : soundSources) {
+                if (dataSource.isCanProcess(item)) {
+                    List<SoundItem> list = dataSource.createViewableItems(item);
+                    if (list == null)
+                        createViewableRootList();
+                    else
+                        viewableList.addAll(list);
+                    break;
+                }
             }
-            viewableList.add(item);
+        }
+        return !viewableList.isEmpty();
+    }
+
+    public void createViewableList(String name) {
+        viewableList.clear();
+
+        for (SoundSourceAbstract dataSource : soundSources) {
+            if (dataSource.isCanProcess(name)) {
+                SoundItem item = dataSource.createDefaultItem(name);
+                parentItem = item;
+                viewableList.addAll(dataSource.createViewableItems(item));
+            }
         }
     }
 
@@ -143,14 +150,24 @@ public class SoundSourceManager {
         return result;
     }
 
+    public void appendViewableItems() {
+        if (parentItem == null)
+            return;
+
+        for (SoundSourceAbstract dataSource : soundSources) {
+            if (dataSource.isCanProcess(parentItem)) {
+                viewableList.addAll(dataSource.appendViewableItems(parentItem));
+            }
+        }
+    }
+
     public void changeFavoriteList(SoundItem item) {
         boolean find;
         find = favoriteList.removeIf(i -> (item.name.equals(i.name) &&
                 item.location.equals(i.location)));
         if (find) {
             item.checked = false;
-            viewableList.removeIf(v -> (v.state == SoundItem.SourceItemType.fiRadioFavoriteStation
-                    && item.name.equals(v.name) &&
+            viewableList.removeIf(v -> (item.name.equals(v.name) &&
                     item.location.equals(v.location)));
         }
         else {

@@ -28,11 +28,6 @@ import java.security.NoSuchAlgorithmException;
  */
 public interface IFileSystem<F extends Object> {
 
-    /** An optional upload stream that publishes its file only after transfer succeeds. */
-    interface Upload {
-        void commit() throws IOException;
-    }
-
     /**
      * Retrieves the root file object
      * @return The file object

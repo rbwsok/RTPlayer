@@ -30,7 +30,7 @@ import java.net.InetAddress;
 import java.net.Socket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
-import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -55,7 +55,7 @@ public class FTPConnection implements Closeable {
     protected BufferedReader reader;
     protected BufferedWriter writer;
     protected final ConnectionThread thread;
-    protected final ConcurrentLinkedDeque<Socket> dataConnections = new ConcurrentLinkedDeque<>();
+    protected final ArrayDeque<Socket> dataConnections = new ArrayDeque<>();
 
     protected ConnectionHandler conHandler;
     protected FileHandler fileHandler;
@@ -299,35 +299,32 @@ public class FTPConnection implements Closeable {
      * @throws ResponseException When an error occurs
      */
     public void receiveData(OutputStream out) throws ResponseException {
+        if(con.isClosed()) return;
+
         Socket socket = null;
-        try (OutputStream target = out) {
-            if(con.isClosed()) throw new SocketException("Connection closed");
+        try {
             socket = conHandler.createDataSocket();
             dataConnections.add(socket);
-            if(con.isClosed()) throw new SocketException("Connection closed");
             InputStream in = socket.getInputStream();
 
             byte[] buffer = new byte[bufferSize];
             int len;
             while((len = in.read(buffer)) != -1) {
-                target.write(buffer, 0, len);
+                out.write(buffer, 0, len);
                 bytesTransferred += len;
             }
 
-            target.flush();
-            if(con.isClosed()) throw new SocketException("Connection closed");
-            if(target instanceof IFileSystem.Upload)
-                ((IFileSystem.Upload) target).commit();
+            out.flush();
+            Utils.closeQuietly(out);
+            Utils.closeQuietly(in);
+            Utils.closeQuietly(socket);
         } catch(SocketException ex) {
             throw new ResponseException(426, "Transfer aborted");
         } catch(IOException ex) {
             throw new ResponseException(425, "An error occurred while transferring the data");
         } finally {
             onUpdate();
-            if(socket != null) {
-                dataConnections.remove(socket);
-                Utils.closeQuietly(socket);
-            }
+            if(socket != null) dataConnections.remove(socket);
         }
     }
 
@@ -628,11 +625,7 @@ public class FTPConnection implements Closeable {
 
         conHandler.onDisconnected();
 
-        try {
-            if(close) con.close();
-        } finally {
-            abortDataTransfers();
-        }
+        if(close) con.close();
     }
 
     /**

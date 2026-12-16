@@ -8,8 +8,6 @@ import android.graphics.drawable.Drawable;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
 import android.content.Context;
 
 import androidx.activity.EdgeToEdge;
@@ -19,7 +17,6 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.content.res.AppCompatResources;
 import androidx.appcompat.widget.Toolbar;
 import androidx.core.view.ViewCompat;
-import androidx.core.content.ContextCompat;
 import androidx.fragment.app.DialogFragment;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -36,10 +33,6 @@ import android.widget.Toast;
 
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.Future;
-
-import su.rbws.rtplayer.datasource.SoundSourceManager;
-import su.rbws.rtplayer.datasource.SoundSourceInternetRadio;
 
 import su.rbws.rtplayer.preference.PreferencesActivity;
 import su.rbws.rtplayer.service.soundplayer.SoundSystemAbstract;
@@ -50,34 +43,7 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
     ImageView playPauseImageView, nextSoundImageView, prevSoundImageView;
     TextView positionTextView, durationSoundTextView;
     SeekBar soundSeekBar;
-    private final Handler ui = new Handler(Looper.getMainLooper());
-    private Future<?> browserRequest;
-    private int browserGeneration;
-    private SoundItem browserFolder;
-    private int stationOffset;
-    private boolean moreStations;
-    private boolean started;
-    private boolean seeking;
-    private String primaryRoot;
-    private String secondaryRoot;
-
-    private final BroadcastReceiver mediaReceiver = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            RTApplication.getSoundSourceManager().metadataExtractor.invalidate();
-            if (browserFolder == null || intent.getData() == null)
-                return;
-            String volume = intent.getData().getPath();
-            String folder = browserFolder.state == SoundItem.SourceItemType.fiParentDirectory
-                    ? browserFolder.location : browserFolder.getFullName();
-            if (FileUtils.isInsideDirectory(volume, FileUtils.includePathDelimiter(folder))) {
-                if (Intent.ACTION_MEDIA_MOUNTED.equals(intent.getAction()))
-                    openFolder(browserFolder);
-                else
-                    showRoot();
-            }
-        }
-    };
+    Thread seekBarThread;
     SoundsRecyclerAdapter adapter;
 
     MediaServiceLink serviceLink;
@@ -97,11 +63,16 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
                     @Override
                     public void onServiceConnect() {
                         if (serviceLink.isMediaServiceReady()) {
+                            filesRecyclerView.setAdapter(adapter);
+
+                            if (!applyNoShowPreferences()) {
+                                RTApplication.getSoundSourceManager().createViewableRootList();
+                                adapter.update(RTApplication.getSoundSourceManager().getViewableList());
+                            }
+
+                            filesRecyclerView.addOnScrollListener(scrollListener);
+
                             serviceLink.getMediaButtonsMapper();
-                            if (serviceLink.getCurrentPlayedSound().isEmpty())
-                                applyNoShowPreferences();
-                            firstStart = false;
-                            refreshProgress();
                         }
                     }
 
@@ -117,9 +88,6 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
         setContentView(R.layout.activity_main);
 
         setupUIElements();
-        filesRecyclerView.setAdapter(adapter);
-        filesRecyclerView.addOnScrollListener(scrollListener);
-        showRoot();
 
         applyPreferences();
 
@@ -162,6 +130,20 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
                         soundSeekBar.setMax((int) duration);
                         soundSeekBar.setProgress((int) position);
 
+                        String lastFile = RTApplication.getPreferencesData().getLastPlayedFile();
+                        if (!lastFile.isEmpty() || !FileUtils.fileExists(lastFile)) {
+                            String newFile = serviceLink.getCurrentPlayedSound();
+                            lastFile = FileUtils.extractFilePath(lastFile);
+                            newFile = FileUtils.extractFilePath(newFile);
+
+                            if (!lastFile.equals(newFile)) {
+                                RTApplication.getSoundSourceManager().createViewableList(newFile);
+                                adapter.update(RTApplication.getSoundSourceManager().getViewableList());
+                            }
+                        }
+
+                        RTApplication.getPreferencesData().setLastPlayedFile(serviceLink.getCurrentPlayedSound());
+
                         // рекуклер
                         int selPosition = adapter.getCurrentPosition();
                         if (selPosition >= 0) {
@@ -173,6 +155,7 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
                     else {
                         clearSeekBar();
 
+                        RTApplication.getPreferencesData().setLastPlayedFile(serviceLink.getCurrentPlayedSound());
                         // рекуклер
                         int selPosition = adapter.getCurrentPosition();
                         if (selPosition >= 0) {
@@ -186,6 +169,8 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
         }
     };
 
+    boolean firstResume = true;
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -194,26 +179,30 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
 
         applyPreferences();
 
-        String primary = RTApplication.getPreferencesData().getBaseDirectory();
-        String secondary = RTApplication.getPreferencesData().getAdditionalDirectory();
-        if (!primary.equals(primaryRoot) || !secondary.equals(secondaryRoot)) {
-            primaryRoot = primary;
-            secondaryRoot = secondary;
-            showRoot();
+        if (!RTApplication.getSoundSourceManager().getViewableList().isEmpty()) {
+            if (firstResume)
+                RTApplication.getSoundSourceManager().createViewableList(RTApplication.getPreferencesData().getBaseDirectory());
+            adapter.update(RTApplication.getSoundSourceManager().getViewableList());
         }
-        ui.post(progressTick);
+        else {
+            if (!firstResume)
+                Toast.makeText(getApplicationContext(), "Папка с музыкой пустая или отсутствует", Toast.LENGTH_SHORT).show();
+        }
 
         IntentFilter filter = new IntentFilter();
         filter.addAction(SoundSystemAbstract.ACTION_SOUNDCOMPLETE); // Можно добавить больше действий
         filter.addAction(SoundSystemAbstract.ACTION_PLAYFILE);
 
-        ContextCompat.registerReceiver(this, broadcastReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+            registerReceiver(broadcastReceiver, filter, RECEIVER_EXPORTED);
+        else
+            registerReceiver(broadcastReceiver, filter);
 
+        firstResume = false;
     }
 
     @Override
     protected void onPause() {
-        ui.removeCallbacks(progressTick);
         RTApplication.getPreferencesData().putAllPreferences();
         super.onPause();
 
@@ -310,17 +299,37 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
         backDownImageView.setOnClickListener(imageExitClick);
 
         View.OnClickListener imageBackFolderClick = v -> {
-            List<SoundItem> rows = RTApplication.getSoundSourceManager().getViewableList();
-            if (!rows.isEmpty()) {
-                SoundItem item = rows.get(0);
+            List<SoundItem> FileList = RTApplication.getSoundSourceManager().getViewableList();
+            if (!FileList.isEmpty()) {
+                SoundItem item = FileList.get(0);
+                boolean needUpdatePositionList = false;
+
                 switch (item.state) {
                     case fiParentDirectory:
-                    case fiRadioStationParentDirectory:
+                        if (serviceLink.isMediaServiceReady())
+                            RTApplication.getSoundSourceManager().createViewableList(item);
+                        adapter.update(FileList);
+                        needUpdatePositionList = true;
+                        break;
                     case fiRadioParentDirectory:
-                        openFolder(item);
+                        RTApplication.getSoundSourceManager().createViewableRootList();
+                        adapter.update(FileList);
+                        needUpdatePositionList = true;
                         break;
-                    default:
+                    case fiRadioStationParentDirectory:
+                        if (!RTApplication.getSoundSourceManager().createViewableList(item)) {
+                            Toast.makeText(getApplicationContext(), "Ошибка подключенияч к интернету", Toast.LENGTH_SHORT).show();
+                        }
+                        adapter.update(FileList);
+                        needUpdatePositionList = true;
                         break;
+                }
+
+                if (needUpdatePositionList) {
+                    LinearLayoutManager lm;
+                    lm = (LinearLayoutManager)filesRecyclerView.getLayoutManager();
+                    if (lm != null)
+                        lm.scrollToPosition(0);
                 }
             }
         };
@@ -334,7 +343,10 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
         backFolderDown = findViewById(R.id.back_folder_down);
         backFolderDown.setOnClickListener(imageBackFolderClick);
 
-        View.OnClickListener imageTopFolderClick = v -> showRoot();
+        View.OnClickListener imageTopFolderClick = v -> {
+            RTApplication.getSoundSourceManager().createViewableRootList();
+            adapter.update(RTApplication.getSoundSourceManager().getViewableList());
+        };
 
         topFolderLeft = findViewById(R.id.top_folder_left);
         topFolderLeft.setOnClickListener(imageTopFolderClick);
@@ -349,14 +361,13 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
             if (v == playPauseImageView) {
                 if (serviceLink.isMediaServiceReady()) {
                     switch (serviceLink.getState()) {
-                        case PlaybackStateCompat.STATE_NONE:
-                        case PlaybackStateCompat.STATE_STOPPED:
-                        case PlaybackStateCompat.STATE_ERROR:
+                        case PlaybackStateCompat.STATE_NONE: {
+                            break;
+                        }
                         case PlaybackStateCompat.STATE_PAUSED: {
                             serviceLink.resume();
                             break;
                         }
-                        case PlaybackStateCompat.STATE_BUFFERING:
                         case PlaybackStateCompat.STATE_PLAYING: {
                             serviceLink.pause();
                             break;
@@ -395,13 +406,11 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
 
             @Override
             public void onStartTrackingTouch(SeekBar seekBar) {
-                seeking = true;
 
             }
 
             @Override
             public void onStopTrackingTouch(SeekBar seekBar) {
-                seeking = false;
                 if (serviceLink.isMediaServiceReady()) {
                     int progress = seekBar.getProgress();
                     serviceLink.setPosition(progress);
@@ -414,11 +423,19 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
         soundSeekBar.setOnSeekBarChangeListener(seekBarChangeListener);
         soundSeekBar.setProgressDrawable(AppCompatResources.getDrawable(RTApplication.getContext(), R.drawable.seekbar));
 
+        seekBarThread = new Thread(seekBarRunnable);
+        seekBarThread.start();
     }
 
     public void exitProgram() {
-        serviceLink.stop();
-        finishAndRemoveTask();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            this.finishAndRemoveTask();
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN) {
+            this.finishAffinity();
+        } else {
+            this.finish();
+        }
+        System.exit(0);
     }
 
     void showShuffleIcon() {
@@ -444,8 +461,6 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
         Drawable drawable = null;
 
         switch (state.getState()) {
-            case PlaybackStateCompat.STATE_ERROR:
-            case PlaybackStateCompat.STATE_NONE:
             case PlaybackStateCompat.STATE_STOPPED:
                 drawable = AppCompatResources.getDrawable(RTApplication.getContext(), R.drawable.ic_play);
                 clearSeekBar();
@@ -453,7 +468,6 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
             case PlaybackStateCompat.STATE_PAUSED:
                 drawable = AppCompatResources.getDrawable(RTApplication.getContext(), R.drawable.ic_play);
                 break;
-            case PlaybackStateCompat.STATE_BUFFERING:
             case PlaybackStateCompat.STATE_PLAYING:
                 drawable = AppCompatResources.getDrawable(RTApplication.getContext(), R.drawable.ic_pause);
                 break;
@@ -461,9 +475,6 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
         }
 
         playPauseImageView.setImageDrawable(drawable);
-        adapter.updatePlayingRow();
-        if (state.getErrorMessage() != null)
-            Toast.makeText(this, state.getErrorMessage(), Toast.LENGTH_SHORT).show();
     }
 
     public void applyPreferences() {
@@ -561,21 +572,28 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
 
     boolean firstStart = true;
 
-    private void applyNoShowPreferences() {
-        if (!firstStart || RTApplication.getPreferencesData().getPlayOnStartMode() == 0)
-            return;
+    boolean applyNoShowPreferences() {
+        boolean result = false;
+        // текущий воспроизводимый файл
+        if (RTApplication.getPreferencesData().getPlayOnStartMode() != 0 && firstStart) {
+            String filename = RTApplication.getPreferencesData().getLastPlayedFile();
+            if (!filename.isEmpty()) {
+                if (RTApplication.getSoundSourceManager().isFile(filename) &&
+                        FileUtils.fileExists(filename)) {
+                    RTApplication.getSoundSourceManager().createViewableList(FileUtils.extractFilePath(filename));
+                } else {
+                    RTApplication.getSoundSourceManager().createViewableFavoritesRadioStationsList();
+                }
 
-        String track = RTApplication.getPreferencesData().getLastPlayedFile();
-        if (track.isEmpty())
-            return;
-        SoundSourceManager manager = RTApplication.getSoundSourceManager();
-        if (manager.isFile(track)) {
-            openFolder(manager.directory(FileUtils.extractFilePath(track)));
-        } else {
-            manager.createViewableFavoritesRadioStationsList();
-            showRows(false);
+                if (serviceLink.isMediaServiceReady()) {
+                    serviceLink.play(filename);
+                }
+                adapter.update(RTApplication.getSoundSourceManager().getViewableList());
+                result = true;
+            }
+            firstStart = false;
         }
-        serviceLink.play(track);
+        return result;
     }
 
     @NonNull
@@ -586,163 +604,152 @@ public class MainActivity extends AppCompatActivity implements View.OnClickListe
         return String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds);
     }
 
-    private final Runnable progressTick = new Runnable() {
-        @Override
-        public void run() {
-            refreshProgress();
-            ui.postDelayed(this, 500);
+    Runnable getSoundPlayerDataRunnable = () -> {
+        long position;
+        long duration;
+
+        if (serviceLink.isMediaServiceReady() && soundSeekBar != null) {
+            position = serviceLink.getPosition();
+            duration = serviceLink.getDuration();
+            if (position <= duration)
+                soundSeekBar.setProgress((int) position);
         }
     };
 
-    private void refreshProgress() {
-        if (!serviceLink.isMediaServiceReady() || seeking)
-            return;
-        int duration = (int) Math.min(Integer.MAX_VALUE, serviceLink.getDuration());
-        int position = (int) Math.min(duration, serviceLink.getPosition());
-        soundSeekBar.setMax(duration);
-        soundSeekBar.setProgress(position);
-        positionTextView.setText(timeFormat(position));
-        durationSoundTextView.setText(timeFormat(duration));
+    Runnable seekBarRunnable = () -> {
+
+        while (true) {
+            if (Thread.currentThread().isInterrupted())
+                break;
+
+            try {
+                Thread.sleep(500);
+            } catch (InterruptedException e) {
+                break;
+            }
+
+            runOnUiThread(getSoundPlayerDataRunnable);
+        }
+    };
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        serviceLink.unbindService();
     }
 
     @Override
     protected void onStart() {
         super.onStart();
-        started = true;
-        IntentFilter volumes = new IntentFilter(Intent.ACTION_MEDIA_MOUNTED);
-        volumes.addAction(Intent.ACTION_MEDIA_EJECT);
-        volumes.addAction(Intent.ACTION_MEDIA_UNMOUNTED);
-        volumes.addAction(Intent.ACTION_MEDIA_REMOVED);
-        volumes.addAction(Intent.ACTION_MEDIA_BAD_REMOVAL);
-        volumes.addDataScheme("file");
-        ContextCompat.registerReceiver(this, mediaReceiver, volumes, ContextCompat.RECEIVER_EXPORTED);
-        RTApplication.getSoundSourceManager().metadataExtractor.setListener(adapter::notifyByTrack);
         serviceLink.bindService();
     }
 
     @Override
     protected void onStop() {
-        started = false;
-        unregisterReceiver(mediaReceiver);
-        RTApplication.getSoundSourceManager().metadataExtractor.setListener(null);
-        cancelBrowserLoad();
-        serviceLink.unbindService();
-        RTApplication.getPreferencesData().putAllPreferences();
         super.onStop();
+        RTApplication.getPreferencesData().putAllPreferences();
     }
 
+    // клик на элементе рекуклера
     @Override
-    public void onClick(View view) {
-        int position = adapter.recyclerView.getChildAdapterPosition(view);
-        List<SoundItem> rows = RTApplication.getSoundSourceManager().getViewableList();
-        if (position < 0 || position >= rows.size())
+    public void onClick(View v) {
+        int itemPosition = adapter.recyclerView.getChildLayoutPosition(v);
+
+        List<SoundItem> FileList = RTApplication.getSoundSourceManager().getViewableList();
+        if (FileList.size() == 0)
             return;
-        SoundItem item = rows.get(position);
+
+        SoundItem item = FileList.get(itemPosition);
+        boolean needUpdatePositionList = false;
+
         switch (item.state) {
-            case fiFile:
-                serviceLink.play(item.getFullName());
+            case fiParentDirectory: // выход на уроверь вверх
+                if (serviceLink.isMediaServiceReady())
+                    RTApplication.getSoundSourceManager().createViewableList(item);
+                adapter.update(FileList);
+                needUpdatePositionList = true;
+                break;
+            case fiDirectory: // директория
+                if (serviceLink.isMediaServiceReady())
+                    RTApplication.getSoundSourceManager().createViewableList(item);
+                adapter.update(FileList);
+                needUpdatePositionList = true;
+                break;
+            case fiFile: // файл
+                if (serviceLink.isMediaServiceReady()) {
+                    serviceLink.play(item.getFullName());
+                }
+                adapter.update(FileList);
+                break;
+            case fiRadioRoot:
+                if (!RTApplication.getSoundSourceManager().createViewableList(item)) {
+                    Toast.makeText(getApplicationContext(), "Ошибка подключенияч к интернету", Toast.LENGTH_SHORT).show();
+                }
+                adapter.update(FileList);
+                needUpdatePositionList = true;
+                break;
+            case fiRadioFavorites:
+                if (!RTApplication.getSoundSourceManager().createViewableList(item)) {
+                    Toast.makeText(getApplicationContext(), "Ошибка подключенияч к интернету", Toast.LENGTH_SHORT).show();
+                }
+                adapter.update(FileList);
+                needUpdatePositionList = true;
+                break;
+            case fiRadioCountry:
+                if (!RTApplication.getSoundSourceManager().createViewableList(item)) {
+                    Toast.makeText(getApplicationContext(), "Ошибка подключенияч к интернету", Toast.LENGTH_SHORT).show();
+                }
+                adapter.update(FileList);
+                needUpdatePositionList = true;
                 break;
             case fiRadioStation:
             case fiRadioFavoriteStation:
-                serviceLink.play(item.location);
+                if (serviceLink.isMediaServiceReady()) {
+                    serviceLink.play(item.location);
+                }
+                adapter.update(FileList);
                 break;
-            default:
-                openFolder(item);
-                break;
-        }
-    }
-
-    private void showRoot() {
-        cancelBrowserLoad();
-        browserFolder = null;
-        moreStations = false;
-        RTApplication.getSoundSourceManager().createViewableRootList();
-        showRows(false);
-    }
-
-    private void openFolder(SoundItem item) {
-        switch (item.state) {
             case fiRadioParentDirectory:
-                showRoot();
+                RTApplication.getSoundSourceManager().createViewableRootList();
+                adapter.update(FileList);
+                needUpdatePositionList = true;
                 break;
-            case fiRadioFavorites:
-                cancelBrowserLoad();
-                browserFolder = item;
-                moreStations = false;
-                RTApplication.getSoundSourceManager().createViewableFavoritesRadioStationsList();
-                showRows(false);
+            case fiRadioStationParentDirectory:
+                if (!RTApplication.getSoundSourceManager().createViewableList(item)) {
+                    Toast.makeText(getApplicationContext(), "Ошибка подключенияч к интернету", Toast.LENGTH_SHORT).show();
+                }
+                adapter.update(FileList);
+                needUpdatePositionList = true;
                 break;
-            default:
-                loadFolder(item, 0);
-                break;
+        }
+
+        if (needUpdatePositionList) {
+            LinearLayoutManager lm = (LinearLayoutManager)filesRecyclerView.getLayoutManager();
+            if (lm != null)
+                lm.scrollToPosition(0);
         }
     }
 
-    private void cancelBrowserLoad() {
-        browserGeneration++;
-        if (browserRequest != null) {
-            browserRequest.cancel(true);
-            browserRequest = null;
-        }
-        findViewById(R.id.browser_progress).setVisibility(View.GONE);
-    }
-
-    private void loadFolder(SoundItem item, int offset) {
-        cancelBrowserLoad();
-        int generation = browserGeneration;
-        boolean radio = item.state == SoundItem.SourceItemType.fiRadioRoot
-                || item.state == SoundItem.SourceItemType.fiRadioCountry
-                || item.state == SoundItem.SourceItemType.fiRadioStationParentDirectory;
-        SoundSourceManager manager = RTApplication.getSoundSourceManager();
-        findViewById(R.id.browser_progress).setVisibility(View.VISIBLE);
-        browserRequest = (radio ? manager.radioRequests : manager.fileRequests).submit(() -> {
-            try {
-                List<SoundItem> rows = radio ? manager.loadRadio(item, offset)
-                        : manager.loadDirectory(item);
-                ui.post(() -> {
-                    if (!started || generation != browserGeneration)
-                        return;
-                    cancelBrowserLoad();
-                    if (rows == null) {
-                        showRoot();
-                        return;
-                    }
-                    browserFolder = item;
-                    int count = rows.size() - (offset == 0 ? 1 : 0);
-                    stationOffset = offset + count;
-                    moreStations = item.state == SoundItem.SourceItemType.fiRadioCountry
-                            && count == SoundSourceInternetRadio.PAGE_SIZE;
-                    manager.showItems(rows, offset > 0);
-                    showRows(offset > 0);
-                });
-            } catch (RuntimeException error) {
-                Log.w("RTPlayer", "Library lookup failed", error);
-                ui.post(() -> {
-                    if (!started || generation != browserGeneration)
-                        return;
-                    cancelBrowserLoad();
-                    Toast.makeText(this, radio ? getString(R.string.radio_load_error)
-                            : error.getMessage(), Toast.LENGTH_LONG).show();
-                });
-            }
-        });
-    }
-
-    private void showRows(boolean append) {
-        adapter.update(RTApplication.getSoundSourceManager().getViewableList());
-        if (!append)
-            filesRecyclerView.scrollToPosition(0);
-    }
-
-    private final RecyclerView.OnScrollListener scrollListener = new RecyclerView.OnScrollListener() {
+    RecyclerView.OnScrollListener scrollListener = new RecyclerView.OnScrollListener() {
         @Override
         public void onScrolled(@NonNull RecyclerView recyclerView, int dx, int dy) {
-            if (dy > 0 && !recyclerView.canScrollVertically(1) && browserRequest == null
-                    && moreStations && browserFolder != null) {
-                loadFolder(browserFolder, stationOffset);
+            super.onScrolled(recyclerView, dx, dy);
+
+            LinearLayoutManager lm = (LinearLayoutManager) filesRecyclerView.getLayoutManager();
+            if (lm != null) {
+                int visibleItemCount = lm.getChildCount();//смотрим сколько элементов на экране
+                int totalItemCount = lm.getItemCount();//сколько всего элементов
+                int firstVisibleItems = lm.findFirstVisibleItemPosition();//какая позиция первого элемента
+
+                if (visibleItemCount + firstVisibleItems >= RTApplication.getSoundSourceManager().getViewableList().size() - 1) {
+                    RTApplication.getSoundSourceManager().appendViewableItems();
+
+                    recyclerView.post(() -> adapter.update(RTApplication.getSoundSourceManager().getViewableList()));
+                }
             }
         }
     };
+
 
 /*    @Override
     public boolean dispatchKeyEvent(KeyEvent event) {

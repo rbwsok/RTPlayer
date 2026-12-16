@@ -4,21 +4,16 @@ import android.content.Context;
 
 import androidx.annotation.NonNull;
 
-import java.util.function.Supplier;
-import su.rbws.rtplayer.preference.PreferencesData;
-
 import su.rbws.rtplayer.RTApplication;
 
 public class SoundPlayer {
 
     // подсистема воспроизведения звуков (MediaPlayer и т.д.)
-    private final SoundSystemAbstract soundSystem;
-    private final SoundList tracks = new SoundList();
-    private String currentTrack = "";
+    SoundSystemAbstract soundSystem;
 
     // команды плееру
     public enum SoundPlayerCommand {spcNone, spcPlay, spcPause, spcResume, spcStop, spcSetPosition,
-        spcGetPosition, spcGetDuration, spcSetVolume, spcGetVolume, spcGetIsPlayed}
+        spcGetPosition, spcGetDuration, spcSetVolume, spcGetVolume, spcPlayNextSound, spcPlayPrevSound, spcGetIsPlayed}
 
     public SoundPlayer(Context context) {
         soundSystem = new SoundSystemExoPlayer(context);
@@ -43,7 +38,6 @@ public class SoundPlayer {
             case spcNone:
                 break;
             case spcPlay:
-                currentTrack = param1;
                 soundSystem.play(param1);
                 break;
             case spcPause:
@@ -70,6 +64,12 @@ public class SoundPlayer {
             case spcGetVolume:
                 result = soundSystem.getVolume();
                 break;
+            case spcPlayNextSound:
+                playNextSound();
+                break;
+            case spcPlayPrevSound:
+                playPrevSound();
+                break;
             case spcGetIsPlayed:
                 if (soundSystem.getIsPlayed())
                     result = 1;
@@ -79,30 +79,71 @@ public class SoundPlayer {
         return result;
     }
 
-    public String getCurrentTrack() {
-        return currentTrack;
+    private void playPrevSound() {
+        if (RTApplication.getSoundSourceManager().isFile(SoundList.currentPlayedSound)) {
+            // включено перемешивание
+            if (RTApplication.getPreferencesData().getShuffleMode() != 0) {
+                SoundList.currentPlayedSound = SoundList.getRandomFile();
+                soundSystem.play(SoundList.currentPlayedSound);
+                return;
+            }
+
+            // перемешивания нет
+            switch (RTApplication.getPreferencesData().getRepeatMode()) {
+                case repNone:
+                    SoundList.currentPlayedSound = "";
+                    soundSystem.play("");
+                    return;
+                case repOneSound:
+                    soundSystem.play(SoundList.currentPlayedSound);
+                    break;
+                case repFolder:
+                    SoundList.currentPlayedSound = SoundList.getPrevFileInFolder();
+                    soundSystem.play(SoundList.currentPlayedSound);
+                    break;
+                case repAll:
+                    SoundList.currentPlayedSound = SoundList.getPrevFileInAllFiles();
+                    soundSystem.play(SoundList.currentPlayedSound);
+                    break;
+            }
+        }
+        else {
+            SoundList.currentPlayedSound = SoundList.getPrevRadioStationInAll();
+            soundSystem.play(SoundList.currentPlayedSound);
+        }
     }
 
-    public void setRadioQueue(java.util.List<su.rbws.rtplayer.SoundItem> stations) {
-        tracks.setRadioQueue(stations);
-    }
+    private void playNextSound() {
+        if (RTApplication.getSoundSourceManager().isFile(SoundList.currentPlayedSound)) {
+            // включено перемешивание
+            if (RTApplication.getPreferencesData().getShuffleMode() != 0) {
+                SoundList.currentPlayedSound = SoundList.getRandomFile();
+                soundSystem.play(SoundList.currentPlayedSound);
+                return;
+            }
 
-    public String getAdjacentStation(boolean next) {
-        return tracks.getAdjacentStation(currentTrack, next);
-    }
-
-    public Supplier<String> fileNavigation(boolean next) {
-        String track = currentTrack;
-        PreferencesData preferences = RTApplication.getPreferencesData();
-        boolean shuffle = preferences.getShuffleMode() != 0;
-        var repeat = preferences.getRepeatMode();
-        int historyDepth = preferences.getMaxDepthRecent();
-        String primary = preferences.getBaseDirectory();
-        String secondary = preferences.getAdditionalDirectory();
-        return () -> tracks.getAdjacentFile(track, next, shuffle, repeat, historyDepth, primary, secondary);
-    }
-
-    public void release() {
-        soundSystem.release();
+            // перемешивания нет
+            switch (RTApplication.getPreferencesData().getRepeatMode()) {
+                case repNone:
+                    SoundList.currentPlayedSound = "";
+                    soundSystem.play("");
+                    return;
+                case repOneSound:
+                    soundSystem.play(SoundList.currentPlayedSound);
+                    break;
+                case repFolder:
+                    SoundList.currentPlayedSound = SoundList.getNextFileInFolder();
+                    soundSystem.play(SoundList.currentPlayedSound);
+                    break;
+                case repAll:
+                    SoundList.currentPlayedSound = SoundList.getNextFileInAllFiles();
+                    soundSystem.play(SoundList.currentPlayedSound);
+                    break;
+            }
+        }
+        else {
+            SoundList.currentPlayedSound = SoundList.getNextRadioStationInAll();
+            soundSystem.play(SoundList.currentPlayedSound);
+        }
     }
 }

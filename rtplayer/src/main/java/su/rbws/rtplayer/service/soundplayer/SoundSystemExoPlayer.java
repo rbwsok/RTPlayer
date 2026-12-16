@@ -2,9 +2,7 @@ package su.rbws.rtplayer.service.soundplayer;
 
 import android.content.Context;
 import android.content.Intent;
-import androidx.media3.common.C;
-import androidx.media3.common.PlaybackException;
-import androidx.media3.common.Player;
+import android.os.PowerManager;
 
 import androidx.media3.common.MediaItem;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -18,35 +16,29 @@ public class SoundSystemExoPlayer extends SoundSystemAbstract {
         super(context);
 
         player = new ExoPlayer.Builder(context).build();
-        player.setWakeMode(C.WAKE_MODE_LOCAL);
-        player.setHandleAudioBecomingNoisy(true);
+        player.setWakeMode(PowerManager.PARTIAL_WAKE_LOCK);
         player.addListener(exoPlayerListener);
     }
 
     ExoPlayer.Listener exoPlayerListener = new ExoPlayer.Listener() {
         @Override
-        public void onEvents(Player source, Player.Events events) {
-            RTMediaService service = (RTMediaService) context;
-            service.onPlayerState(source.getPlaybackState(), source.isPlaying());
-        }
-
-        @Override
         public void onPlaybackStateChanged(int state) {
-            if (state == Player.STATE_READY)
-                context.sendBroadcast(new Intent(ACTION_PLAYFILE).setPackage(context.getPackageName()));
-            if (state == Player.STATE_ENDED)
-                ((RTMediaService) context).mediaServiceNext();
-        }
-
-        @Override
-        public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
-            if (!playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY)
-                ((RTMediaService) context).onAudioBecomingNoisy();
-        }
-
-        @Override
-        public void onPlayerError(PlaybackException error) {
-            ((RTMediaService) context).onPlaybackError(error);
+            switch (state) {
+                case ExoPlayer.STATE_IDLE:
+//                    break;
+                case ExoPlayer.STATE_BUFFERING:
+                    break;
+                case ExoPlayer.STATE_READY:
+                    context.sendBroadcast(new Intent(SoundSystemAbstract.ACTION_PLAYFILE));
+                    break;
+                case ExoPlayer.STATE_ENDED: {
+                    if (context instanceof RTMediaService) {
+                        ((RTMediaService) context).mediaServiceNext();
+                    }
+                    context.sendBroadcast(new Intent(SoundSystemAbstract.ACTION_SOUNDCOMPLETE));
+                    break;
+                }
+            }
         }
     };
 
@@ -54,12 +46,16 @@ public class SoundSystemExoPlayer extends SoundSystemAbstract {
     public void play(String filename) {
 
         if (player != null) {
+            player.stop();
+
             try {
-                player.setMediaItem(MediaItem.fromUri(filename));
+                MediaItem mediaItem = MediaItem.fromUri(filename);
+                player.setMediaItem(mediaItem);
                 player.prepare();
                 player.play();
-            } catch (RuntimeException error) {
-                ((RTMediaService) context).onPlaybackError(error);
+
+                player.setPlayWhenReady(true);
+            } catch (Exception e) {
             }
         }
     }
@@ -68,14 +64,8 @@ public class SoundSystemExoPlayer extends SoundSystemAbstract {
     public void stop() {
         if (player != null) {
             player.stop();
-            player.clearMediaItems();
             player.setPlayWhenReady(false);
         }
-    }
-
-    @Override
-    public void release() {
-        player.release();
     }
 
     @Override
@@ -96,15 +86,16 @@ public class SoundSystemExoPlayer extends SoundSystemAbstract {
 
     @Override
     public void setPosition(long value) {
-        if (player.isCurrentMediaItemSeekable() || player.getPlaybackState() == Player.STATE_BUFFERING)
-            player.seekTo(value);
+        if (player != null) {
+            player.seekTo((int) value);
+        }
     }
 
     @Override
     public long getPosition() {
         long result = 0;
 
-        if (player != null) {
+        if (player != null && player.getPlayWhenReady()) {
             result = player.getCurrentPosition();
         }
 
@@ -118,7 +109,7 @@ public class SoundSystemExoPlayer extends SoundSystemAbstract {
     public long getDuration() {
         long result = 0;
 
-        if (player != null) {
+        if (player != null && player.getPlayWhenReady()) {
             result = player.getDuration();
         }
 

@@ -5,6 +5,7 @@ import android.net.Uri;
 import java.util.ArrayList;
 import java.util.List;
 
+import su.rbws.rtplayer.RTApplication;
 import su.rbws.rtplayer.SoundItem;
 import su.rbws.rtplayer.NetRadioBrowser;
 
@@ -64,7 +65,7 @@ public class SoundSourceInternetRadio extends SoundSourceAbstract {
         result.add(item);
 
         item = new SoundItem();
-        item.name = "Избранные станции";
+        item.name = "Избранные станци";
         item.state = SoundItem.SourceItemType.fiRadioFavorites;
         result.add(item);
 
@@ -81,7 +82,7 @@ public class SoundSourceInternetRadio extends SoundSourceAbstract {
             case fiRadioStationParentDirectory:
                 return createViewableCountryRadioItems();
             case fiRadioCountry:
-                return loadStations(parentItem.location, 0);
+                return createViewableStationsRadioItems(parentItem.location);
         }
 
         List<SoundItem> result = new ArrayList<>();
@@ -89,53 +90,102 @@ public class SoundSourceInternetRadio extends SoundSourceAbstract {
         return result;
     }
 
-    public static final int PAGE_SIZE = 50;
+    private static final int currentLimit = 50;
 
-    public List<SoundItem> loadStations(String country, int offset) {
-        if (!netRadioBrowser.getStations(country, offset, PAGE_SIZE))
-            throw new IllegalStateException("Station lookup failed");
-
+    @Override
+    public List<SoundItem> appendViewableItems(SoundItem parentItem) {
         List<SoundItem> result = new ArrayList<>();
-        if (offset == 0)
-            result.add(backItem(SoundItem.SourceItemType.fiRadioStationParentDirectory));
 
-        netRadioBrowser.stations.forEach(station -> {
-            SoundItem item = new SoundItem();
-            item.name = station.getName() == null ? "" : station.getName();
-            item.location = station.getUrlResolved() == null ? "" : station.getUrlResolved();
-            item.state = SoundItem.SourceItemType.fiRadioStation;
-            result.add(item);
-        });
+        int currentOffset = RTApplication.getSoundSourceManager().getViewableList().size();
+        if (netRadioBrowser.getStations(parentItem.location, currentOffset, currentLimit)) {
+            result.clear();
+
+            if (netRadioBrowser.stations != null) {
+                netRadioBrowser.stations.forEach((s) -> {
+                    SoundItem item;
+                    item = new SoundItem();
+                    item.name = s.getName();
+                    item.location = s.getUrlResolved();
+                    item.state = SoundItem.SourceItemType.fiRadioStation;
+                    result.add(item);
+                });
+            }
+        }
+
         return result;
     }
 
-    private List<SoundItem> createViewableCountryRadioItems() {
-        if (!netRadioBrowser.getCountryList())
-            throw new IllegalStateException("Country lookup failed");
+    public List<SoundItem> createViewableCountryRadioItems() {
         List<SoundItem> result = new ArrayList<>();
-        netRadioBrowser.countryCodes.forEach((code, count) -> {
-            SoundItem item = new SoundItem();
-            item.name = netRadioBrowser.getCountry(code);
-            item.location = code;
-            item.state = SoundItem.SourceItemType.fiRadioCountry;
-            result.add(item);
-        });
-        result.sort(new SoundItem.RecyclerItemCountryNameComparator());
-        result.add(0, backItem(SoundItem.SourceItemType.fiRadioParentDirectory));
+
+        result.clear();
+
+        if (netRadioBrowser.getCountryList()) {
+            netRadioBrowser.countryCodes.forEach((s, k) -> {
+                SoundItem item = new SoundItem();
+                item.name = netRadioBrowser.getCountry(s);
+                item.location = s;
+                item.state = SoundItem.SourceItemType.fiRadioCountry;
+                result.add(item);
+            });
+
+            result.sort(new SoundItem.RecyclerItemCountryNameComparator());
+        }
+
+        SoundItem backitem = new SoundItem();
+        backitem.name = "[ .. ]";
+        backitem.location = "";
+        backitem.state = SoundItem.SourceItemType.fiRadioParentDirectory;
+        result.add(0, backitem);
+
         return result;
     }
 
-    private SoundItem backItem(SoundItem.SourceItemType type) {
-        SoundItem item = new SoundItem();
-        item.name = "[ .. ]";
-        item.location = "";
-        item.state = type;
-        return item;
+    private String lastCountry;
+
+    public List<SoundItem> createViewableStationsRadioItems(String country) {
+        lastCountry = country;
+
+        List<SoundItem> result = new ArrayList<>();
+
+        if (netRadioBrowser.getStations(country, 0, currentLimit)) {
+            result.clear();
+
+            SoundItem backitem = new SoundItem();
+            backitem.name = "[ .. ]";
+            backitem.location = "";
+            backitem.state = SoundItem.SourceItemType.fiRadioStationParentDirectory;
+            result.add(backitem);
+
+            if (netRadioBrowser.stations != null) {
+                netRadioBrowser.stations.forEach((s) -> {
+                    SoundItem item;
+                    item = new SoundItem();
+                    item.name = s.getName();
+                    item.location = s.getUrlResolved();
+                    item.state = SoundItem.SourceItemType.fiRadioStation;
+                    item.checked = findFavoriteStation(item);
+                    result.add(item);
+                });
+            }
+        }
+
+        return result;
     }
 
     @Override
     public void removeItem(SoundItem item) {
 
+    }
+
+    public boolean findFavoriteStation(SoundItem item) {
+        for (SoundItem i : RTApplication.getSoundSourceManager().favoriteList) {
+            if (item.name.equals(i.name) &&
+                    item.location.equals(i.location)) {
+                return true;
+            }
+        }
+        return false;
     }
 
 }
